@@ -35,8 +35,8 @@ android {
         applicationId = "com.haooz.chedule"
         minSdk = 26
         targetSdk = 37
-        versionCode = 173
-        versionName = "1.7.3-1120"
+        versionCode = (project.findProperty("VERSION_CODE") as String?)?.toIntOrNull() ?: 173
+        versionName = (project.findProperty("VERSION_NAME") as String?)?.takeIf { it.isNotBlank() } ?: "1.7.3-1120"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

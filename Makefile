@@ -3,6 +3,10 @@
 
 -include signing.mk
 SIGNING_ENVIRONMENT ?=
+VERSION_CODE ?=
+VERSION_NAME ?=
+
+GRADLE_VERSION_ARGS := $(if $(VERSION_CODE),-PVERSION_CODE=$(VERSION_CODE),) $(if $(VERSION_NAME),-PVERSION_NAME=$(VERSION_NAME),)
 
 JAVA_HOME ?= /opt/android-studio/jbr
 ANDROID_HOME ?= $(HOME)/Android/Sdk
@@ -25,4 +29,4 @@ debug:
 
 release:
 	@test -n "$(SIGNING_ENVIRONMENT)" || { printf '%s\n' 'Set SIGNING_ENVIRONMENT in signing.mk or on the make command line.' >&2; exit 1; }
-	op run --environment="$(SIGNING_ENVIRONMENT)" -- $(GRADLE) :androidApp:assembleRelease
+	op run --environment="$(SIGNING_ENVIRONMENT)" -- $(GRADLE) :androidApp:assembleRelease $(GRADLE_VERSION_ARGS)
