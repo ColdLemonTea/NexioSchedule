@@ -817,8 +817,9 @@ class CourseRepository private constructor() : PeriodTimeSource {
     fun getAllCourses(): List<Course> = getCoursesForSchedule(getCurrentScheduleId())
 
     /** 首次保存整表，之后按差分写入。行表写入失败会抛异常，不更新缓存或写入 JSON 副本。 */
-    fun saveCourses(courses: List<Course>, notify: Boolean = true) {
+    fun saveCourses(courses: List<Course>, notify: Boolean = true, expectedScheduleId: String? = null) {
         val scheduleId = getCurrentScheduleId()
+        check(expectedScheduleId == null || scheduleId == expectedScheduleId) { "当前课表已切换，未保存课程" }
         val normalized = courses.normalizeScheduleId(scheduleId)
         val rows = CourseStorage.rows
             ?: error("课程保存失败：课程行表没有接线 schedule=$scheduleId")
