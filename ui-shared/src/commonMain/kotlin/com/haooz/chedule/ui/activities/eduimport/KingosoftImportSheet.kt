@@ -2,6 +2,7 @@ package com.haooz.chedule.ui.activities.eduimport
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,6 +19,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.haooz.chedule.data.platform.ioDispatcher
 import com.haooz.chedule.data.repo.CourseRepository
@@ -39,8 +42,10 @@ import com.haooz.nexioui.blurbottomsheet.LocalSheetContentBackdrop
 import com.haooz.nexioui.blurbottomsheet.LocalSheetTopBarMaterial
 import com.haooz.nexioui.button.ButtonDefaults
 import com.haooz.nexioui.button.FlatTextButton
+import com.haooz.nexioui.overlaydialog.OverlayDialog
 import com.haooz.nexioui.icon.NexioIcons
 import com.haooz.nexioui.icon.extended.Close
+import com.haooz.nexioui.icon.extended.Info
 import com.haooz.nexioui.iconbutton.IconButton
 import com.haooz.nexioui.overscroll.overScrollVertical
 import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
@@ -50,6 +55,19 @@ import com.haooz.nexioui.theme.NexioTheme
 import com.haooz.softglass.backdrop.GlassBackdrop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private val KINGOSOFT_ADB_EXTRACT_COMMAND = """
+    adb shell "su -c 'cat /data/data/com.kingosoft.activity_kb_common/shared_prefs/android.PREFERENCE_FILE_KEY.xml'" | python3 -c '
+    import json, sys, xml.etree.ElementTree as ET
+    root = ET.fromstring(sys.stdin.read())
+    d = json.loads(next(e.text for e in root if e.attrib.get("name") == "android.LOGIN.chack"))
+    jw = next(i for i in d["info"] if i.get("os") == "jw")
+    print("教务系统地址:", jw["url"])
+    print("加密密钥:    ", jw["encrpt"])
+    print("学号 / 工号: ", d["xqdlzh"])
+    print("用户类型:    ", d["usertype"])
+    '
+""".trimIndent()
 
 @Composable
 internal fun KingosoftImportBottomSheet(
@@ -69,6 +87,9 @@ internal fun KingosoftImportBottomSheet(
     var draft by remember(show, scheduleId) { mutableStateOf(initial.copy(encrptKey = "")) }
     var error by remember(show, scheduleId) { mutableStateOf<String?>(null) }
     var syncing by remember { mutableStateOf(false) }
+    var showHelp by remember(show) { mutableStateOf(false) }
+    var copiedCommand by remember(showHelp) { mutableStateOf(false) }
+    val clipboardManager = LocalClipboardManager.current
     val isBusy = syncing || activeSync == scheduleId
 
     val isTablet = screenWidthDp() >= 600
@@ -82,6 +103,19 @@ internal fun KingosoftImportBottomSheet(
             icon = NexioIcons.Normal.Close,
             contentDescription = CommonStr.close(),
             modifier = Modifier.padding(start = if (isTablet) 16.dp else 18.dp),
+            iconSize = 24.dp,
+            backdropAlpha = material.backdropAlpha,
+            shadowAlpha = material.shadowAlpha,
+        )
+    }
+    val endAction: @Composable () -> Unit = {
+        val material = LocalSheetTopBarMaterial.current
+        IconButton(
+            onClick = { showHelp = true },
+            backdrop = LocalSheetContentBackdrop.current ?: requireNotNull(liquidGlassBackdrop),
+            icon = NexioIcons.Info,
+            contentDescription = SettingsStr.kingosoftHelpTitle(),
+            modifier = Modifier.padding(end = if (isTablet) 16.dp else 18.dp),
             iconSize = 24.dp,
             backdropAlpha = material.backdropAlpha,
             shadowAlpha = material.shadowAlpha,
@@ -145,10 +179,34 @@ internal fun KingosoftImportBottomSheet(
     }
     if (isTablet) {
         BlurBottomSheetTablet(show = show, title = SettingsStr.kingosoftImportTitle(), dimBackground = true,
-            onDismissRequest = dismiss, startAction = startAction) { content() }
+            onDismissRequest = dismiss, startAction = startAction, endAction = endAction) { content() }
     } else {
         BlurBottomSheet(show = show, title = SettingsStr.kingosoftImportTitle(), dimBackground = true,
-            onDismissRequest = dismiss, startAction = startAction) { content() }
+            onDismissRequest = dismiss, startAction = startAction, endAction = endAction) { content() }
+    }
+    OverlayDialog(
+        title = SettingsStr.kingosoftHelpTitle(),
+        summary = SettingsStr.kingosoftHelpSteps(),
+        show = showHelp,
+        liquidGlassBackdrop = liquidGlassBackdrop,
+        onDismissRequest = { showHelp = false },
+    ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            FlatTextButton(
+                text = if (copiedCommand) SettingsStr.kingosoftCommandCopied() else SettingsStr.kingosoftCopyAdbCommand(),
+                onClick = {
+                    clipboardManager.setText(AnnotatedString(KINGOSOFT_ADB_EXTRACT_COMMAND))
+                    copiedCommand = true
+                },
+                modifier = Modifier.weight(1f),
+            )
+            FlatTextButton(
+                text = CommonStr.ok(),
+                colors = ButtonDefaults.textButtonColorsPrimary(),
+                onClick = { showHelp = false },
+                modifier = Modifier.weight(1f),
+            )
+        }
     }
 }
 

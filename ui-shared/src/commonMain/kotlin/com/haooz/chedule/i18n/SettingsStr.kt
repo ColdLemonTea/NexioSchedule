@@ -123,6 +123,13 @@ object SettingsStr {
     val kingosoftSyncFailed = L("同步失败：%s", "Sync failed: %s")
     val kingosoftUnbind = L("解除同步绑定", "Unbind sync")
     val kingosoftUnbindSummary = L("保留现有课程，仅移除同步配置", "Keep current courses and remove sync settings")
+    val kingosoftHelpTitle = L("如何获取配置", "How to get settings")
+    val kingosoftHelpSteps = L(
+        "1. 在已 Root 设备上安装并登录「喜鹊儿」App。\n2. 电脑连接 ADB，复制下方命令在终端运行。\n3. 将输出的 4 项依次填入即可。",
+        "1. Install and sign in to Xiqueer on a rooted device.\n2. Connect ADB on your computer and run the copied command.\n3. Paste the 4 printed fields here.",
+    )
+    val kingosoftCopyAdbCommand = L("复制 ADB 命令", "Copy ADB command")
+    val kingosoftCommandCopied = L("已复制命令", "Command copied")
 
     // ---- WebDAV ----
     val backingUp = L("备份中…", "Backing up…")
