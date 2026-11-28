@@ -1,0 +1,173 @@
+package com.haooz.chedule.ui.activities.eduimport
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.unit.dp
+import com.haooz.chedule.data.platform.ioDispatcher
+import com.haooz.chedule.data.repo.CourseRepository
+import com.haooz.chedule.data.sync.kingosoft.KingosoftScheduleSyncer
+import com.haooz.chedule.data.sync.kingosoft.KingosoftSyncConfig
+import com.haooz.chedule.data.sync.kingosoft.KingosoftSyncStore
+import com.haooz.chedule.data.util.suspendRunCatching
+import com.haooz.chedule.i18n.CommonStr
+import com.haooz.chedule.i18n.SettingsStr
+import com.haooz.chedule.ui.components.sheetContentBottomInset
+import com.haooz.chedule.ui.components.text.material.Text
+import com.haooz.chedule.ui.utils.screenWidthDp
+import com.haooz.chedule.viewmodel.courseViewModel
+import com.haooz.chedule.viewmodel.scheduleViewModel
+import com.haooz.nexioui.blurbottomsheet.BlurBottomSheet
+import com.haooz.nexioui.blurbottomsheet.BlurBottomSheetTablet
+import com.haooz.nexioui.blurbottomsheet.LocalBlurBottomSheetContentExpanded
+import com.haooz.nexioui.blurbottomsheet.LocalSheetContentBackdrop
+import com.haooz.nexioui.blurbottomsheet.LocalSheetTopBarMaterial
+import com.haooz.nexioui.button.ButtonDefaults
+import com.haooz.nexioui.button.FlatTextButton
+import com.haooz.nexioui.icon.NexioIcons
+import com.haooz.nexioui.icon.extended.Close
+import com.haooz.nexioui.iconbutton.IconButton
+import com.haooz.nexioui.overscroll.overScrollVertical
+import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
+import com.haooz.nexioui.switchpreference.SwitchPreference
+import com.haooz.nexioui.textfield.TextField
+import com.haooz.nexioui.theme.NexioTheme
+import com.haooz.softglass.backdrop.GlassBackdrop
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun KingosoftImportBottomSheet(
+    show: Boolean,
+    liquidGlassBackdrop: GlassBackdrop?,
+    onDismissRequest: () -> Unit,
+    onImported: (String) -> Unit,
+) {
+    val repository = remember { CourseRepository.getInstance() }
+    val viewModel = courseViewModel()
+    val scope = rememberCoroutineScope()
+    val scheduleId by scheduleViewModel().currentScheduleName.collectAsState()
+    val activeSync by KingosoftScheduleSyncer.activeSchedule.collectAsState()
+    val initial = remember(show, scheduleId) {
+        if (show) KingosoftSyncStore.getConfig(scheduleId) else KingosoftSyncConfig()
+    }
+    var draft by remember(show, scheduleId) { mutableStateOf(initial.copy(encrptKey = "")) }
+    var error by remember(show, scheduleId) { mutableStateOf<String?>(null) }
+    var syncing by remember { mutableStateOf(false) }
+    val isBusy = syncing || activeSync == scheduleId
+
+    val isTablet = screenWidthDp() >= 600
+    val dismiss = { if (!syncing) onDismissRequest() }
+    val startAction: @Composable () -> Unit = {
+        val material = LocalSheetTopBarMaterial.current
+        IconButton(
+            onClick = dismiss,
+            enabled = !syncing,
+            backdrop = LocalSheetContentBackdrop.current ?: requireNotNull(liquidGlassBackdrop),
+            icon = NexioIcons.Normal.Close,
+            contentDescription = CommonStr.close(),
+            modifier = Modifier.padding(start = if (isTablet) 16.dp else 18.dp),
+            iconSize = 24.dp,
+            backdropAlpha = material.backdropAlpha,
+            shadowAlpha = material.shadowAlpha,
+        )
+    }
+    val content: @Composable () -> Unit = {
+        Column(
+            modifier = Modifier.fillMaxWidth()
+                .then(if (LocalBlurBottomSheetContentExpanded.current) Modifier.fillMaxHeight() else Modifier)
+                .overScrollVertical()
+                .scrollEndHaptic(hapticFeedbackType = HapticFeedbackType.TextHandleMove)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .sheetContentBottomInset(isTablet),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Spacer(Modifier.height(if (isTablet) 56.dp else 58.dp))
+            KingosoftConfigFields(draft, initial.encrptKey.isNotEmpty(), enabled = !isBusy) { draft = it }
+            SwitchPreference(
+                title = SettingsStr.kingosoftAutoSync(),
+                checked = draft.autoSyncEnabled,
+                enabled = !isBusy,
+                onCheckedChange = { checked ->
+                    if (checked == draft.autoSyncEnabled) return@SwitchPreference
+                    draft = draft.copy(autoSyncEnabled = checked)
+                },
+            )
+            error?.let { Text(text = it, color = NexioTheme.colorScheme.error) }
+            FlatTextButton(
+                text = if (isBusy) SettingsStr.kingosoftSyncing() else SettingsStr.kingosoftImportNow(),
+                enabled = !isBusy,
+                colors = ButtonDefaults.textButtonColorsPrimary(),
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    if (syncing || activeSync == scheduleId) return@FlatTextButton
+                    syncing = true
+                    error = null
+                    val targetScheduleId = scheduleId
+                    val submitted = draft
+                    scope.launch {
+                        try {
+                            suspendRunCatching {
+                                withContext(ioDispatcher) {
+                                    val next = submitted.withStoredKey(KingosoftSyncStore.getConfig(targetScheduleId))
+                                    KingosoftScheduleSyncer.importAndSync(targetScheduleId, next, repository)
+                                }
+                            }.onSuccess { outcome ->
+                                viewModel.reloadCourses()
+                                onDismissRequest()
+                                onImported(outcome.summary)
+                            }.onFailure {
+                                error = SettingsStr.kingosoftSyncFailed(it.message ?: it.toString())
+                            }
+                        } finally {
+                            syncing = false
+                        }
+                    }
+                },
+            )
+        }
+    }
+    if (isTablet) {
+        BlurBottomSheetTablet(show = show, title = SettingsStr.kingosoftImportTitle(), dimBackground = true,
+            onDismissRequest = dismiss, startAction = startAction) { content() }
+    } else {
+        BlurBottomSheet(show = show, title = SettingsStr.kingosoftImportTitle(), dimBackground = true,
+            onDismissRequest = dismiss, startAction = startAction) { content() }
+    }
+}
+
+internal fun KingosoftSyncConfig.withStoredKey(previous: KingosoftSyncConfig) = copy(
+    jwBaseUrl = jwBaseUrl.trim(), userId = userId.trim(), userType = userType.trim(),
+    encrptKey = encrptKey.ifEmpty { previous.encrptKey },
+)
+
+@Composable
+internal fun KingosoftConfigFields(
+    draft: KingosoftSyncConfig, hasStoredKey: Boolean, enabled: Boolean, onChange: (KingosoftSyncConfig) -> Unit,
+) {
+    TextField(value = draft.jwBaseUrl, onValueChange = { onChange(draft.copy(jwBaseUrl = it)) },
+        label = SettingsStr.kingosoftBaseUrl(), enabled = enabled, singleLine = true, modifier = Modifier.fillMaxWidth())
+    TextField(value = draft.encrptKey, onValueChange = { onChange(draft.copy(encrptKey = it)) },
+        label = if (hasStoredKey) SettingsStr.kingosoftKeepKey() else SettingsStr.kingosoftKey(),
+        enabled = enabled, singleLine = true, modifier = Modifier.fillMaxWidth())
+    TextField(value = draft.userId, onValueChange = { onChange(draft.copy(userId = it)) },
+        label = SettingsStr.kingosoftUserId(), enabled = enabled, singleLine = true, modifier = Modifier.fillMaxWidth())
+    TextField(value = draft.userType, onValueChange = { onChange(draft.copy(userType = it)) },
+        label = SettingsStr.kingosoftUserType(), enabled = enabled, singleLine = true, modifier = Modifier.fillMaxWidth())
+}

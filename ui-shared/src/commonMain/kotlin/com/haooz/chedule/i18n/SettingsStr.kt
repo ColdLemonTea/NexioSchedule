@@ -107,19 +107,22 @@ object SettingsStr {
 
     // ---- 青果 / 喜鹊儿 ----
     val kingosoftSync = L("青果 / 喜鹊儿同步", "Kingosoft / Xiqueer sync")
+    val kingosoftImportTitle = L("青果 / 喜鹊儿直连同步", "Kingosoft / Xiqueer Direct Sync")
+    val kingosoftImportSubtitle = L("直接拉取整学期课表，支持启动时自动同步", "Fetch full-term schedule directly with optional startup sync")
+    val kingosoftImportNow = L("导入并同步", "Import & Sync")
     val kingosoftConfig = L("同步配置", "Sync settings")
-    val kingosoftNotConfigured = L("未配置", "Not configured")
     val kingosoftBaseUrl = L("教务系统地址", "Academic system URL")
     val kingosoftKey = L("加密密钥", "Encryption key")
     val kingosoftKeepKey = L("新密钥（留空保留原密钥）", "New key (leave blank to keep the current key)")
     val kingosoftUserId = L("学号 / 工号", "Student or staff ID")
     val kingosoftUserType = L("用户类型", "User type")
     val kingosoftAutoSync = L("启动时自动同步", "Sync on startup")
-    val kingosoftConfigFirst = L("请先填完同步配置", "Complete the sync settings first")
     val kingosoftSyncNow = L("立即同步课表", "Sync schedule now")
     val kingosoftSyncing = L("同步中…", "Syncing…")
     val kingosoftNeverSynced = L("尚未同步", "Not synced yet")
     val kingosoftSyncFailed = L("同步失败：%s", "Sync failed: %s")
+    val kingosoftUnbind = L("解除同步绑定", "Unbind sync")
+    val kingosoftUnbindSummary = L("保留现有课程，仅移除同步配置", "Keep current courses and remove sync settings")
 
     // ---- WebDAV ----
     val backingUp = L("备份中…", "Backing up…")
