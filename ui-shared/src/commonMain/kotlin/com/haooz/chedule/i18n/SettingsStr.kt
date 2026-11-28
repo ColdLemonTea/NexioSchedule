@@ -105,6 +105,22 @@ object SettingsStr {
         "1. Touch and hold an empty area of the Home Screen\n2. Choose “Widgets” under “All apps”\n3. Find “Nexio Schedule” and add it",
     )
 
+    // ---- 青果 / 喜鹊儿 ----
+    val kingosoftSync = L("青果 / 喜鹊儿同步", "Kingosoft / Xiqueer sync")
+    val kingosoftConfig = L("同步配置", "Sync settings")
+    val kingosoftNotConfigured = L("未配置", "Not configured")
+    val kingosoftBaseUrl = L("教务系统地址", "Academic system URL")
+    val kingosoftKey = L("加密密钥", "Encryption key")
+    val kingosoftKeepKey = L("新密钥（留空保留原密钥）", "New key (leave blank to keep the current key)")
+    val kingosoftUserId = L("学号 / 工号", "Student or staff ID")
+    val kingosoftUserType = L("用户类型", "User type")
+    val kingosoftAutoSync = L("启动时自动同步", "Sync on startup")
+    val kingosoftConfigFirst = L("请先填完同步配置", "Complete the sync settings first")
+    val kingosoftSyncNow = L("立即同步课表", "Sync schedule now")
+    val kingosoftSyncing = L("同步中…", "Syncing…")
+    val kingosoftNeverSynced = L("尚未同步", "Not synced yet")
+    val kingosoftSyncFailed = L("同步失败：%s", "Sync failed: %s")
+
     // ---- WebDAV ----
     val backingUp = L("备份中…", "Backing up…")
     val backupToCloud = L("同步到云端", "Sync to Cloud")

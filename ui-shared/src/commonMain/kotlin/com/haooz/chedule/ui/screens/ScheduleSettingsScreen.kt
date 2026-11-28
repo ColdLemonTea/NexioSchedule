@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -25,7 +27,16 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.haooz.chedule.data.platform.ioDispatcher
 import com.haooz.chedule.data.platform.showToast
+import com.haooz.chedule.data.sync.kingosoft.KingosoftScheduleSyncer
+import com.haooz.chedule.data.sync.kingosoft.KingosoftSyncConfig
+import com.haooz.chedule.data.sync.kingosoft.KingosoftSyncStore
+import com.haooz.chedule.data.util.formatDateTimeMinute
+import com.haooz.chedule.data.util.localDateTimeAt
+import com.haooz.chedule.data.util.suspendRunCatching
+import com.haooz.softglass.backdrop.GlassBackdrop
+import kotlinx.coroutines.withContext
 import com.haooz.chedule.data.repo.CourseRepository
 import com.haooz.chedule.i18n.ImportStr
 import com.haooz.chedule.i18n.TimeCfgStr
@@ -93,6 +104,10 @@ fun ScheduleSettingsScreen(router: AppRouter) {
     val coroutineScope = rememberCoroutineScope()
 
     val timeRepository = remember { CourseRepository() }
+    val scheduleId by scheduleViewModel.currentScheduleName.collectAsState()
+    val activeSync by KingosoftScheduleSyncer.activeSchedule.collectAsState()
+    var manualSyncPending by remember { mutableStateOf(false) }
+    var syncMessage by remember(scheduleId) { mutableStateOf<String?>(null) }
     // 走「可写」入口：未绑定的课表先补绑，否则保存会把节次写进它回退到的那套配置
     var timeConfig by remember { mutableStateOf(timeRepository.getWritableCurrentTimeConfig().ensureRoutine()) }
     var showSectionPicker by remember { mutableStateOf(false) }
@@ -299,6 +314,34 @@ fun ScheduleSettingsScreen(router: AppRouter) {
                     }
                 }
 
+                item(key = "kingosoft:$scheduleId") {
+                    KingosoftSyncCard(
+                        scheduleId = scheduleId,
+                        syncing = manualSyncPending || activeSync == scheduleId,
+                        backdrop = dialogBackdrop,
+                        onMessage = { syncMessage = it },
+                        onSync = {
+                            if (!manualSyncPending) {
+                                manualSyncPending = true
+                                val target = scheduleId
+                                coroutineScope.launch {
+                                    try {
+                                        suspendRunCatching {
+                                            withContext(ioDispatcher) { KingosoftScheduleSyncer.sync(target, timeRepository) }
+                                        }.onSuccess { outcome ->
+                                            viewModel.reloadCourses()
+                                            syncMessage = outcome.summary
+                                        }.onFailure {
+                                            syncMessage = SettingsStr.kingosoftSyncFailed(it.message ?: it.toString())
+                                        }
+                                    } finally {
+                                        manualSyncPending = false
+                                    }
+                                }
+                            }
+                        },
+                    )
+                }
                 item(key = "other") {
                     SmallTitle(text = CommonStr.other())
                     Card(
@@ -329,6 +372,7 @@ fun ScheduleSettingsScreen(router: AppRouter) {
                 }
             }
 
+            KingosoftSyncMessage(syncMessage, dialogBackdrop) { syncMessage = null }
             OverlayDialog(
                 title = TimeCfgStr.sectionCountDialogTitle(),
                 show = showSectionPicker,
@@ -694,5 +738,95 @@ fun ScheduleSettingsScreen(router: AppRouter) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun KingosoftSyncCard(
+    scheduleId: String, syncing: Boolean, backdrop: GlassBackdrop?, onMessage: (String) -> Unit, onSync: () -> Unit,
+) {
+    val store = KingosoftSyncStore
+    val revision by store.revision.collectAsState()
+    var config by remember(scheduleId, revision) { mutableStateOf(store.getConfig(scheduleId)) }
+    val history = remember(scheduleId, revision) {
+        val at = store.lastSyncAtMillis(scheduleId)
+        if (at == 0L) null else "${localDateTimeAt(at).formatDateTimeMinute()} · ${store.lastSyncSummary(scheduleId)}"
+    }
+    var editing by remember(scheduleId) { mutableStateOf(false) }
+    SmallTitle(text = SettingsStr.kingosoftSync())
+    Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
+        Column {
+            ArrowPreference(
+                title = SettingsStr.kingosoftConfig(),
+                summary = if (config.isComplete) "${config.userId} · ${config.jwBaseUrl}" else SettingsStr.kingosoftNotConfigured(),
+                enabled = !syncing,
+                holdDownState = editing,
+                onClick = { editing = true },
+            )
+            SwitchPreference(
+                title = SettingsStr.kingosoftAutoSync(),
+                checked = config.autoSyncEnabled,
+                enabled = !syncing,
+                onCheckedChange = { checked ->
+                    if (checked == config.autoSyncEnabled) return@SwitchPreference
+                    if (!config.isComplete) onMessage(SettingsStr.kingosoftConfigFirst())
+                    else runCatching { store.saveConfig(scheduleId, config.copy(autoSyncEnabled = checked)) }
+                        .onSuccess { config = it }
+                        .onFailure { onMessage(it.message ?: it.toString()) }
+                },
+            )
+            ArrowPreference(
+                title = SettingsStr.kingosoftSyncNow(),
+                summary = if (syncing) SettingsStr.kingosoftSyncing() else history ?: SettingsStr.kingosoftNeverSynced(),
+                enabled = !syncing,
+                onClick = { if (config.isComplete) onSync() else onMessage(SettingsStr.kingosoftConfigFirst()) },
+            )
+        }
+    }
+    if (editing) KingosoftConfigDialog(config, backdrop, onDismiss = { editing = false }) { next ->
+        config = store.saveConfig(scheduleId, next)
+        editing = false
+    }
+}
+
+@Composable
+private fun KingosoftConfigDialog(
+    initial: KingosoftSyncConfig, backdrop: GlassBackdrop?, onDismiss: () -> Unit, onSave: (KingosoftSyncConfig) -> Unit,
+) {
+    // Never put the stored key back on screen. An empty replacement leaves it untouched.
+    var draft by remember { mutableStateOf(initial.copy(encrptKey = "")) }
+    var error by remember { mutableStateOf<String?>(null) }
+    OverlayDialog(title = SettingsStr.kingosoftConfig(), show = true, liquidGlassBackdrop = backdrop, onDismissRequest = onDismiss) {
+        Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextField(value = draft.jwBaseUrl, onValueChange = { draft = draft.copy(jwBaseUrl = it) },
+                label = SettingsStr.kingosoftBaseUrl(), singleLine = true, modifier = Modifier.fillMaxWidth())
+            TextField(value = draft.encrptKey, onValueChange = { draft = draft.copy(encrptKey = it) },
+                label = if (initial.encrptKey.isEmpty()) SettingsStr.kingosoftKey() else SettingsStr.kingosoftKeepKey(),
+                singleLine = true, modifier = Modifier.fillMaxWidth())
+            TextField(value = draft.userId, onValueChange = { draft = draft.copy(userId = it) },
+                label = SettingsStr.kingosoftUserId(), singleLine = true, modifier = Modifier.fillMaxWidth())
+            TextField(value = draft.userType, onValueChange = { draft = draft.copy(userType = it) },
+                label = SettingsStr.kingosoftUserType(), singleLine = true, modifier = Modifier.fillMaxWidth())
+            error?.let { Text(text = it) }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FlatTextButton(text = CommonStr.cancel(), onClick = onDismiss, modifier = Modifier.weight(1f))
+                FlatTextButton(text = CommonStr.save(), modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary(),
+                    onClick = {
+                        val next = draft.copy(jwBaseUrl = draft.jwBaseUrl.trim(), userId = draft.userId.trim(),
+                            userType = draft.userType.trim(), encrptKey = draft.encrptKey.ifEmpty { initial.encrptKey })
+                        runCatching { onSave(next) }.onFailure { error = it.message ?: it.toString() }
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun KingosoftSyncMessage(message: String?, backdrop: GlassBackdrop?, onDismiss: () -> Unit) {
+    if (message == null) return
+    OverlayDialog(title = SettingsStr.kingosoftSync(), summary = message, show = true,
+        liquidGlassBackdrop = backdrop, onDismissRequest = onDismiss) {
+        FlatTextButton(text = CommonStr.ok(), onClick = onDismiss, modifier = Modifier.fillMaxWidth())
     }
 }
