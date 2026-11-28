@@ -1,9 +1,13 @@
 package com.haooz.chedule.data.sync.kingosoft
 
 import com.haooz.chedule.data.model.Course
+import com.haooz.chedule.data.storage.AppStorage
+import com.haooz.chedule.data.storage.InMemoryKeyValueStore
+import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.LocalDate
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
@@ -29,6 +33,46 @@ class KingosoftSyncTest {
         """{"xn":"2025","xq":"2","zc":"$n","maxzc":"8","maxjc":"12","qssj":"$start",
             "week1":[$entries],"week2":[],"week3":[],"week4":[],"week5":[],"week6":[],"week7":[]}""",
     )
+
+    @Test
+    fun reimportCommitsNewBindingAndSummaryOnlyAfterCoursesAreSaved() = runTest {
+        AppStorage.init { InMemoryKeyValueStore() }
+        val id = "schedule"
+        val store = KingosoftSyncStore
+        val previous = store.saveConfig(id, KingosoftSyncConfig("https://old.example", "old-key", "old-user"))
+        store.recordSuccess(id, 42L, "previous summary")
+        val draft = KingosoftSyncConfig("https://new.example", "new-key", "new-user", autoSyncEnabled = true)
+        val expected = draft.copy(syncScopeId = previous.syncScopeId)
+        fun assertOriginalBinding() {
+            assertEquals(previous, store.getConfig(id))
+            assertEquals(42L, store.lastSyncAtMillis(id))
+            assertEquals("previous summary", store.lastSyncSummary(id))
+        }
+        var courses = emptyList<Course>()
+        val target = KingosoftSyncTarget(id, isCurrent = { true }, readCourses = { courses }, saveCourses = {
+            assertOriginalBinding()
+            courses = it
+        })
+        val failure = assertFailsWith<IllegalStateException> {
+            KingosoftScheduleSyncer.importAndSync(target, draft) {
+                assertEquals(expected, it)
+                assertOriginalBinding()
+                error("HTTP 503")
+            }
+        }
+        assertEquals("HTTP 503", failure.message)
+        assertOriginalBinding()
+        assertTrue(courses.isEmpty())
+
+        val outcome = KingosoftScheduleSyncer.importAndSync(target, draft) {
+            listOf(week(1, """{"kcmc":"Math","kcdm":"m","jcdm":"1"}"""))
+        }
+        assertEquals("Math", courses.single().name)
+        assertEquals(expected, store.getConfig(id))
+        assertTrue(store.lastSyncAtMillis(id) > 42L)
+        assertTrue(outcome.hasChanges)
+        assertEquals(outcome.summary, store.lastSyncSummary(id))
+    }
 
     @Test
     fun aggregateUsesObservedWeeksAndSkipsCancellations() {

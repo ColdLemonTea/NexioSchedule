@@ -64,8 +64,9 @@ object KingosoftSyncStore {
     fun lastSyncAtMillis(id: String) = prefs.getLong("at:$id", 0L)
     fun lastSyncSummary(id: String) = prefs.getString("summary:$id", "")
 
-    internal fun recordSuccess(id: String, at: Long, summary: String) {
+    internal fun recordSuccess(id: String, at: Long, summary: String, importedConfig: KingosoftSyncConfig? = null) {
         prefs.edit {
+            if (importedConfig != null) writeConfig(id, importedConfig)
             putLong("at:$id", at)
             putString("summary:$id", summary)
         }
@@ -95,4 +96,6 @@ object KingosoftSyncStore {
         prefs.edit { clearSchedule(id) }
         _revision.update { it + 1 }
     }
+
+    fun deleteConfig(id: String) = onScheduleDeleted(id)
 }
