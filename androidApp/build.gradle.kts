@@ -12,12 +12,19 @@ val keystorePropertiesProvider = providers.fileContents(
     rootProject.layout.projectDirectory.file("keystore.properties"),
 ).asText.map { text -> Properties().apply { text.reader().use { load(it) } } }
 
-fun keyMaterial(name: String): String? =
-    (project.findProperty(name) as String?)?.takeIf { it.isNotBlank() }
-        ?: System.getenv(name)?.takeIf { it.isNotBlank() }
-        ?: keystorePropertiesProvider.orNull?.getProperty(name)?.takeIf { it.isNotBlank() }
+fun keyMaterial(vararg names: String): String? =
+    names.firstNotNullOfOrNull { name ->
+        (project.findProperty(name) as String?)?.takeIf { it.isNotBlank() }
+            ?: System.getenv(name)?.takeIf { it.isNotBlank() }
+            ?: keystorePropertiesProvider.orNull?.getProperty(name)?.takeIf { it.isNotBlank() }
+    }
 
-val signingStoreFile = keyMaterial("RELEASE_STORE_FILE")?.let { rootProject.file(it) }?.takeIf { it.isFile }
+val signingStoreFile = keyMaterial("RELEASE_STORE_FILE", "SIGNING_KEY")
+    ?.let { raw ->
+        if (raw.startsWith("~/")) File(System.getProperty("user.home"), raw.removePrefix("~/"))
+        else rootProject.file(raw)
+    }
+    ?.takeIf { it.isFile }
 val hasSigningKey = signingStoreFile != null
 
 android {
@@ -41,9 +48,9 @@ android {
         if (hasSigningKey) {
             create("haooz") {
                 storeFile = signingStoreFile
-                storePassword = keyMaterial("RELEASE_STORE_PASSWORD")
-                keyAlias = keyMaterial("RELEASE_KEY_ALIAS")
-                keyPassword = keyMaterial("RELEASE_KEY_PASSWORD")
+                storePassword = keyMaterial("RELEASE_STORE_PASSWORD", "KEYSTORE_PASSWORD")
+                keyAlias = keyMaterial("RELEASE_KEY_ALIAS", "ALIAS")
+                keyPassword = keyMaterial("RELEASE_KEY_PASSWORD", "KEY_PASSWORD")
             }
         }
     }
