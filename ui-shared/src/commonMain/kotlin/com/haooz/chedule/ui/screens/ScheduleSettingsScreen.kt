@@ -112,6 +112,7 @@ fun ScheduleSettingsScreen(router: AppRouter) {
     val syncConfig = remember(scheduleId, syncRevision) { KingosoftSyncStore.getConfig(scheduleId) }
     val activeSync by KingosoftScheduleSyncer.activeSchedule.collectAsState()
     var manualSyncPending by remember { mutableStateOf(false) }
+    var showKingosoftConfig by remember(scheduleId) { mutableStateOf(false) }
     var syncMessage by remember(scheduleId) { mutableStateOf<String?>(null) }
     // 走「可写」入口：未绑定的课表先补绑，否则保存会把节次写进它回退到的那套配置
     var timeConfig by remember { mutableStateOf(timeRepository.getWritableCurrentTimeConfig().ensureRoutine()) }
@@ -327,7 +328,8 @@ fun ScheduleSettingsScreen(router: AppRouter) {
                                 config = syncConfig,
                                 revision = syncRevision,
                                 syncing = manualSyncPending || activeSync == scheduleId,
-                                backdrop = dialogBackdrop,
+                                editing = showKingosoftConfig,
+                                onEditConfig = { showKingosoftConfig = true },
                                 onMessage = { syncMessage = it },
                                 onSync = {
                                     if (!manualSyncPending) {
@@ -381,6 +383,21 @@ fun ScheduleSettingsScreen(router: AppRouter) {
                 }
             }
 
+            KingosoftConfigDialog(
+                show = showKingosoftConfig && syncConfig.isComplete,
+                initial = syncConfig,
+                backdrop = dialogBackdrop,
+                syncing = manualSyncPending || activeSync == scheduleId,
+                onDismiss = { showKingosoftConfig = false },
+                onSave = { next ->
+                    KingosoftSyncStore.saveConfig(scheduleId, next)
+                    showKingosoftConfig = false
+                },
+                onUnbind = {
+                    showKingosoftConfig = false
+                    KingosoftSyncStore.deleteConfig(scheduleId)
+                },
+            )
             KingosoftSyncMessage(syncMessage, dialogBackdrop) { syncMessage = null }
             OverlayDialog(
                 title = TimeCfgStr.sectionCountDialogTitle(),
@@ -753,7 +770,7 @@ fun ScheduleSettingsScreen(router: AppRouter) {
 @Composable
 private fun KingosoftSyncCard(
     scheduleId: String, config: KingosoftSyncConfig, revision: Int, syncing: Boolean,
-    backdrop: GlassBackdrop?, onMessage: (String) -> Unit, onSync: () -> Unit,
+    editing: Boolean, onEditConfig: () -> Unit, onMessage: (String) -> Unit, onSync: () -> Unit,
 ) {
     val store = KingosoftSyncStore
     // 解绑会同时清空配置和同步记录；退场期间沿用卡片最后显示的版本。
@@ -764,7 +781,6 @@ private fun KingosoftSyncCard(
         val at = store.lastSyncAtMillis(scheduleId)
         if (at == 0L) null else "${localDateTimeAt(at).formatDateTimeMinute()} · ${store.lastSyncSummary(scheduleId)}"
     }
-    var editing by remember(scheduleId) { mutableStateOf(false) }
     SmallTitle(text = SettingsStr.kingosoftSync())
     Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
         Column {
@@ -773,7 +789,7 @@ private fun KingosoftSyncCard(
                 summary = "${lastBoundConfig.userId} · ${lastBoundConfig.jwBaseUrl}",
                 enabled = config.isComplete && !syncing,
                 holdDownState = editing,
-                onClick = { editing = true },
+                onClick = onEditConfig,
             )
             SwitchPreference(
                 title = SettingsStr.kingosoftAutoSync(),
@@ -794,42 +810,44 @@ private fun KingosoftSyncCard(
             )
         }
     }
-    if (editing && config.isComplete) KingosoftConfigDialog(
-        initial = config,
-        backdrop = backdrop,
-        syncing = syncing,
-        onDismiss = { editing = false },
-        onSave = { next ->
-            store.saveConfig(scheduleId, next)
-            editing = false
-        },
-        onUnbind = {
-            editing = false
-            store.deleteConfig(scheduleId)
-        },
-    )
 }
 
 private val confirmUnbindLabel = L("解除绑定", "Unbind")
 
 @Composable
 private fun KingosoftConfigDialog(
-    initial: KingosoftSyncConfig, backdrop: GlassBackdrop?, syncing: Boolean,
+    show: Boolean, initial: KingosoftSyncConfig, backdrop: GlassBackdrop?, syncing: Boolean,
     onDismiss: () -> Unit, onSave: (KingosoftSyncConfig) -> Unit, onUnbind: () -> Unit,
 ) {
-    // Never put the stored key back on screen. An empty replacement leaves it untouched.
+    // 常驻挂载以保留 OverlayDialog 预测返回与关闭退场动画；打开时重置草稿，不把已存密钥回填到界面。
+    var lastInitial by remember { mutableStateOf(initial) }
     var draft by remember { mutableStateOf(initial.copy(encrptKey = "")) }
     var error by remember { mutableStateOf<String?>(null) }
     var confirmingUnbind by remember { mutableStateOf(false) }
-    OverlayDialog(title = SettingsStr.kingosoftConfig(), show = !confirmingUnbind, liquidGlassBackdrop = backdrop, onDismissRequest = onDismiss) {
+    LaunchedEffect(show) {
+        if (show) {
+            lastInitial = initial
+            draft = initial.copy(encrptKey = "")
+            error = null
+            confirmingUnbind = false
+        } else {
+            confirmingUnbind = false
+        }
+    }
+    OverlayDialog(
+        title = SettingsStr.kingosoftConfig(),
+        show = show && !confirmingUnbind,
+        liquidGlassBackdrop = backdrop,
+        onDismissRequest = onDismiss,
+    ) {
         Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            KingosoftConfigFields(draft, hasStoredKey = initial.encrptKey.isNotEmpty(), enabled = true) { draft = it }
+            KingosoftConfigFields(draft, hasStoredKey = lastInitial.encrptKey.isNotEmpty(), enabled = true) { draft = it }
             error?.let { Text(text = it) }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 FlatTextButton(text = CommonStr.cancel(), onClick = onDismiss, modifier = Modifier.weight(1f))
                 FlatTextButton(text = CommonStr.save(), modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary(),
                     onClick = {
-                        val next = draft.withStoredKey(initial)
+                        val next = draft.withStoredKey(lastInitial)
                         runCatching { onSave(next) }.onFailure { error = it.message ?: it.toString() }
                     },
                 )
@@ -845,7 +863,7 @@ private fun KingosoftConfigDialog(
     OverlayDialog(
         title = SettingsStr.kingosoftUnbind(),
         summary = SettingsStr.kingosoftUnbindSummary(),
-        show = confirmingUnbind,
+        show = show && confirmingUnbind,
         liquidGlassBackdrop = backdrop,
         onDismissRequest = { confirmingUnbind = false },
     ) {
@@ -858,9 +876,15 @@ private fun KingosoftConfigDialog(
 
 @Composable
 internal fun KingosoftSyncMessage(message: String?, backdrop: GlassBackdrop?, onDismiss: () -> Unit) {
-    if (message == null) return
-    OverlayDialog(title = SettingsStr.kingosoftSync(), summary = message, show = true,
-        liquidGlassBackdrop = backdrop, onDismissRequest = onDismiss) {
+    var lastMessage by remember { mutableStateOf("") }
+    if (message != null) lastMessage = message
+    OverlayDialog(
+        title = SettingsStr.kingosoftSync(),
+        summary = lastMessage,
+        show = message != null,
+        liquidGlassBackdrop = backdrop,
+        onDismissRequest = onDismiss,
+    ) {
         FlatTextButton(text = CommonStr.ok(), onClick = onDismiss, modifier = Modifier.fillMaxWidth())
     }
 }

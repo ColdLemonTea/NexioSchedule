@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -81,14 +82,23 @@ internal fun KingosoftImportBottomSheet(
     val scope = rememberCoroutineScope()
     val scheduleId by scheduleViewModel().currentScheduleName.collectAsState()
     val activeSync by KingosoftScheduleSyncer.activeSchedule.collectAsState()
-    val initial = remember(show, scheduleId) {
-        if (show) KingosoftSyncStore.getConfig(scheduleId) else KingosoftSyncConfig()
-    }
-    var draft by remember(show, scheduleId) { mutableStateOf(initial.copy(encrptKey = "")) }
-    var error by remember(show, scheduleId) { mutableStateOf<String?>(null) }
+    var initial by remember(scheduleId) { mutableStateOf(KingosoftSyncConfig()) }
+    var draft by remember(scheduleId) { mutableStateOf(KingosoftSyncConfig()) }
+    var error by remember(scheduleId) { mutableStateOf<String?>(null) }
     var syncing by remember { mutableStateOf(false) }
-    var showHelp by remember(show) { mutableStateOf(false) }
+    var showHelp by remember { mutableStateOf(false) }
     var copiedCommand by remember(showHelp) { mutableStateOf(false) }
+    LaunchedEffect(show, scheduleId) {
+        if (show) {
+            val loaded = KingosoftSyncStore.getConfig(scheduleId)
+            initial = loaded
+            draft = loaded.copy(encrptKey = "")
+            error = null
+            showHelp = false
+        } else {
+            showHelp = false
+        }
+    }
     val clipboardManager = LocalClipboardManager.current
     val isBusy = syncing || activeSync == scheduleId
 
